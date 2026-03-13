@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>4-Minute Mile</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000;
+    color: #0f0;
+    font-family: 'Courier New', monospace;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+  #screen {
+    white-space: pre;
+    font-size: 14px;
+    line-height: 1.2;
+    letter-spacing: 1px;
+  }
+  #start-btn {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-family: 'Courier New', monospace;
+    font-size: 20px;
+    color: #0f0;
+    background: none;
+    border: 2px solid #0f0;
+    padding: 12px 32px;
+    cursor: pointer;
+    z-index: 10;
+  }
+  #start-btn:hover { background: #0f0; color: #000; }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<button id="start-btn">▶ START</button>
+<script>
+const W = 70, H = 35;
+const DURATION = 30000; // 30 seconds real time
+const LAPS = 4;
+
+// Track: an oval defined by center, radii
+const cx = 35, cy = 16;
+const rx = 26, ry = 11;
+
+// Build the track points as a list of {x, y} in drawing order
+function getTrackPoint(t) {
+  // t goes from 0..1 around the track, starting at top-right, going clockwise
+  const angle = -Math.PI / 2 + t * 2 * Math.PI;
+  return {
+    x: Math.round(cx + rx * Math.cos(angle)),
+    y: Math.round(cy + ry * Math.sin(angle))
+  };
+}
+
+// Pre-compute track cells
+const trackCells = new Set();
+const trackPoints = [];
+for (let i = 0; i < 360; i++) {
+  const p = getTrackPoint(i / 360);
+  const key = `${p.x},${p.y}`;
+  if (!trackCells.has(key)) {
+    trackCells.add(key);
+    trackPoints.push(p);
+  }
+}
+
+// Lane markings (inner and outer)
+function getOvalPoint(cxo, cyo, rxo, ryo, t) {
+  const angle = -Math.PI / 2 + t * 2 * Math.PI;
+  return {
+    x: Math.round(cxo + rxo * Math.cos(angle)),
+    y: Math.round(cyo + ryo * Math.sin(angle))
+  };
+}
+
+const innerCells = new Set();
+for (let i = 0; i < 500; i++) {
+  const p = getOvalPoint(cx, cy, rx - 2, ry - 1, i / 500);
+  innerCells.add(`${p.x},${p.y}`);
+}
+const outerCells = new Set();
+for (let i = 0; i < 500; i++) {
+  const p = getOvalPoint(cx, cy, rx + 2, ry + 1, i / 500);
+  outerCells.add(`${p.x},${p.y}`);
+}
+
+// Start/finish line position
+const finishLine = getTrackPoint(0);
+
+// Runner characters for different directions
+function getRunnerChar(t) {
+  // Determine direction based on position on track
+  const angle = -Math.PI / 2 + t * 2 * Math.PI;
+  const dx = -Math.sin(angle); // derivative of cos
+  const dy = Math.cos(angle);  // derivative of sin
+
+  if (Math.abs(dx) > Math.abs(dy)) {
+    return dx > 0 ? '>' : '<';
+  } else {
+    return dy > 0 ? 'v' : '^';
+  }
+}
+
+function formatTime(simSeconds) {
+  const mins = Math.floor(simSeconds / 60);
+  const secs = simSeconds % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs.toFixed(2)}`;
+}
+
+const screen = document.getElementById('screen');
+const startBtn = document.getElementById('start-btn');
+let running = false;
+let startTime = 0;
+let finished = false;
+let finishDisplayStart = 0;
+
+function render(progress, simTime, lap) {
+  // progress: 0..1 across all 4 laps
+  const trackProgress = (progress * LAPS) % 1;
+  const runnerPos = getTrackPoint(trackProgress);
+  const runnerChar = getRunnerChar(trackProgress);
+
+  // Trail: show last few positions
+  const trailLength = 4;
+  const trailPositions = [];
+  for (let i = 1; i <= trailLength; i++) {
+    const tp = Math.max(0, progress * LAPS - i * 0.008) % 1;
+    trailPositions.push(getTrackPoint(tp));
+  }
+
+  const grid = [];
+  for (let y = 0; y < H; y++) {
+    grid[y] = [];
+    for (let x = 0; x < W; x++) {
+      grid[y][x] = ' ';
+    }
+  }
+
+  // Draw outer lane marking
+  for (const key of outerCells) {
+    const [x, y] = key.split(',').map(Number);
+    if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = '·';
+  }
+
+  // Draw inner lane marking
+  for (const key of innerCells) {
+    const [x, y] = key.split(',').map(Number);
+    if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = '·';
+  }
+
+  // Draw track
+  for (const key of trackCells) {
+    const [x, y] = key.split(',').map(Number);
+    if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = '░';
+  }
+
+  // Draw start/finish line
+  for (let dy = -1; dy <= 1; dy++) {
+    const fx = finishLine.x, fy = finishLine.y + dy;
+    if (fy >= 0 && fy < H && fx >= 0 && fx < W) grid[fy][fx] = '│';
+  }
+
+  // Draw trail
+  const trailChars = ['·', '·', '.', '.'];
+  for (let i = 0; i < trailPositions.length; i++) {
+    const tp = trailPositions[i];
+    if (tp.x >= 0 && tp.x < W && tp.y >= 0 && tp.y < H) {
+      grid[tp.y][tp.x] = trailChars[i];
+    }
+  }
+
+  // Draw runner
+  if (runnerPos.x >= 0 && runnerPos.x < W && runnerPos.y >= 0 && runnerPos.y < H) {
+    grid[runnerPos.y][runnerPos.x] = runnerChar;
+  }
+
+  // Compose the screen
+  const currentLap = Math.min(Math.floor(progress * LAPS) + 1, LAPS);
+  const border = '═'.repeat(W);
+
+  let out = '';
+  out += `  ╔${border}╗\n`;
+
+  // Header area
+  const clock = `  ⏱  ${formatTime(simTime)}  `;
+  const lapStr = `  LAP ${currentLap}/${LAPS}  `;
+  const headerPad = W - clock.length - lapStr.length;
+  out += `  ║${clock}${' '.repeat(Math.max(0, headerPad))}${lapStr}║\n`;
+  out += `  ║${'─'.repeat(W)}║\n`;
+
+  for (let y = 0; y < H; y++) {
+    out += `  ║${grid[y].join('')}║\n`;
+  }
+
+  out += `  ║${'─'.repeat(W)}║\n`;
+
+  // Pace bar
+  const paceLabel = '  PACE: ';
+  const barWidth = W - paceLabel.length - 2;
+  const filled = Math.round(progress * barWidth);
+  const paceBar = '█'.repeat(filled) + '░'.repeat(barWidth - filled);
+  out += `  ║${paceLabel}${paceBar}  ║\n`;
+
+  out += `  ╚${border}╝\n`;
+
+  // Finish message
+  if (finished) {
+    out += '\n';
+    out += '     ★  4 - M I N U T E   M I L E   C O M P L E T E  ★\n';
+    out += '     ─────────────────────────────────────────────────\n';
+    out += '     "The barrier is not in the legs, but in the mind."\n';
+  }
+
+  screen.textContent = out;
+}
+
+function animate(timestamp) {
+  if (!running) return;
+
+  const elapsed = timestamp - startTime;
+  const progress = Math.min(elapsed / DURATION, 1);
+
+  // Simulate time: 0 to 240 seconds (4 minutes)
+  const simTime = progress * 240;
+  const lap = Math.floor(progress * LAPS);
+
+  render(progress, simTime, lap);
+
+  if (progress >= 1 && !finished) {
+    finished = true;
+    finishDisplayStart = timestamp;
+    render(1, 240, LAPS);
+    return;
+  }
+
+  if (!finished) {
+    requestAnimationFrame(animate);
+  }
+}
+
+// Initial render
+render(0, 0, 0);
+
+startBtn.addEventListener('click', () => {
+  startBtn.style.display = 'none';
+  running = true;
+  finished = false;
+  startTime = performance.now();
+  requestAnimationFrame(animate);
+});
+</script>
+</body>
+</html>
