@@ -7,255 +7,524 @@
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
-    background: #000;
-    color: #0f0;
-    font-family: 'Courier New', monospace;
+    background: #111;
     display: flex;
     justify-content: center;
     align-items: center;
     min-height: 100vh;
     overflow: hidden;
+    font-family: 'Courier New', monospace;
   }
-  #screen {
-    white-space: pre;
-    font-size: 14px;
-    line-height: 1.2;
-    letter-spacing: 1px;
-  }
+  canvas { display: block; image-rendering: pixelated; }
   #start-btn {
     position: absolute;
-    top: 50%;
+    top: 55%;
     left: 50%;
     transform: translate(-50%, -50%);
     font-family: 'Courier New', monospace;
-    font-size: 20px;
+    font-size: 22px;
     color: #0f0;
-    background: none;
-    border: 2px solid #0f0;
-    padding: 12px 32px;
+    background: rgba(0,0,0,0.8);
+    border: 3px solid #0f0;
+    padding: 14px 40px;
     cursor: pointer;
     z-index: 10;
+    text-transform: uppercase;
+    letter-spacing: 4px;
   }
   #start-btn:hover { background: #0f0; color: #000; }
 </style>
 </head>
 <body>
-<div id="screen"></div>
-<button id="start-btn">▶ START</button>
+<canvas id="c"></canvas>
+<button id="start-btn">Race!</button>
 <script>
-const W = 70, H = 35;
-const DURATION = 30000; // 30 seconds real time
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+const DURATION = 15000;
 const LAPS = 4;
 
-// Track: an oval defined by center, radii
-const cx = 35, cy = 16;
-const rx = 26, ry = 11;
+// Runners config — Jeff wins, Jordan close second
+const runners = [
+  { name: 'JEFF',   color: '#ff4466', lane: 0, speed: 1.0 },
+  { name: 'JORDAN', color: '#00ff88', lane: 1, speed: 0.993 },
+  { name: 'SUSI',   color: '#44aaff', lane: 2, speed: 0.96 },
+  { name: 'EMILY',  color: '#ffcc00', lane: 3, speed: 0.93 },
+];
 
-// Build the track points as a list of {x, y} in drawing order
-function getTrackPoint(t) {
-  // t goes from 0..1 around the track, starting at top-right, going clockwise
+// Each runner gets a speed curve: array of multipliers over race progress
+// This creates natural-looking speed variation (always positive, never backward)
+runners.forEach(r => {
+  // Build a smooth speed curve using a few random control points
+  const numPoints = 8;
+  r.speedCurve = [];
+  for (let i = 0; i < numPoints; i++) {
+    // Variations between 0.96 and 1.04 — speed changes but never reverses
+    r.speedCurve.push(0.97 + Math.random() * 0.06);
+  }
+  r.phase = Math.random() * Math.PI * 2;
+});
+
+// Compute effective progress for a runner at a given race progress (0..1)
+// Uses cumulative integration of the speed curve so progress is always monotonic
+function getRunnerProgress(runner, raceProgress) {
+  if (raceProgress <= 0) return 0;
+  // Integrate speed curve from 0 to raceProgress
+  const steps = 200;
+  const dt = raceProgress / steps;
+  let accumulated = 0;
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) / steps * raceProgress;
+    // Interpolate speed curve
+    const curvePos = t * (runner.speedCurve.length - 1);
+    const idx = Math.floor(curvePos);
+    const frac = curvePos - idx;
+    const s0 = runner.speedCurve[Math.min(idx, runner.speedCurve.length - 1)];
+    const s1 = runner.speedCurve[Math.min(idx + 1, runner.speedCurve.length - 1)];
+    const localSpeed = s0 + (s1 - s0) * frac;
+    accumulated += localSpeed * dt;
+  }
+  return Math.min(accumulated * runner.speed, 1);
+}
+
+function getTrackPoint(t, lane, cxo, cyo, rxo, ryo) {
+  const laneOffset = lane * 12;
   const angle = -Math.PI / 2 + t * 2 * Math.PI;
   return {
-    x: Math.round(cx + rx * Math.cos(angle)),
-    y: Math.round(cy + ry * Math.sin(angle))
+    x: cxo + (rxo + laneOffset) * Math.cos(angle),
+    y: cyo + (ryo + laneOffset * 0.45) * Math.sin(angle)
   };
 }
 
-// Pre-compute track cells
-const trackCells = new Set();
-const trackPoints = [];
-for (let i = 0; i < 360; i++) {
-  const p = getTrackPoint(i / 360);
-  const key = `${p.x},${p.y}`;
-  if (!trackCells.has(key)) {
-    trackCells.add(key);
-    trackPoints.push(p);
+function formatTime(s) {
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return `${m}:${sec < 10 ? '0' : ''}${sec.toFixed(2)}`;
+}
+
+function drawStadium(cx, cy, rx, ry) {
+  // Grass infield
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx - 20, ry - 12, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#1a4d1a';
+  ctx.fill();
+
+  // Infield pattern (lines)
+  ctx.strokeStyle = '#1f5c1f';
+  ctx.lineWidth = 1;
+  for (let i = -rx; i < rx; i += 14) {
+    ctx.beginPath();
+    ctx.moveTo(cx + i, cy - ry);
+    ctx.lineTo(cx + i, cy + ry);
+    ctx.stroke();
+  }
+
+  // Re-clip the infield
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx - 20, ry - 12, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#1a4d1a';
+  ctx.fill();
+
+  // Track surface
+  for (let lane = 3; lane >= 0; lane--) {
+    const lr = rx + lane * 12;
+    const lry = ry + lane * 12 * 0.45;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, lr + 6, lry + 3, 0, 0, Math.PI * 2);
+    ctx.fillStyle = lane % 2 === 0 ? '#cc5533' : '#bb4422';
+    ctx.fill();
+  }
+
+  // Inner edge
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx - 6, ry - 3, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#1a4d1a';
+  ctx.fill();
+
+  // Lane lines
+  for (let lane = 0; lane <= 4; lane++) {
+    const lr = rx + lane * 12 - 6;
+    const lry = ry + lane * 12 * 0.45 - 3;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, lr, lry, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // Start/finish line
+  const finishTop = getTrackPoint(0, -0.5, cx, cy, rx, ry);
+  const finishBot = getTrackPoint(0, 4.2, cx, cy, rx, ry);
+  ctx.beginPath();
+  ctx.moveTo(finishTop.x, finishTop.y);
+  ctx.lineTo(finishBot.x, finishBot.y);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Checkerboard pattern on finish line
+  const steps = 12;
+  for (let i = 0; i < steps; i++) {
+    const t = i / steps;
+    const x = finishTop.x;
+    const y = finishTop.y + (finishBot.y - finishTop.y) * t;
+    if (i % 2 === 0) {
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(x - 4, y, 4, (finishBot.y - finishTop.y) / steps);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(x, y, 4, (finishBot.y - finishTop.y) / steps);
+    } else {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(x - 4, y, 4, (finishBot.y - finishTop.y) / steps);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(x, y, 4, (finishBot.y - finishTop.y) / steps);
+    }
   }
 }
 
-// Lane markings (inner and outer)
-function getOvalPoint(cxo, cyo, rxo, ryo, t) {
-  const angle = -Math.PI / 2 + t * 2 * Math.PI;
-  return {
-    x: Math.round(cxo + rxo * Math.cos(angle)),
-    y: Math.round(cyo + ryo * Math.sin(angle))
-  };
+function drawRunner(cx, cy, rx, ry, runner, progress, time) {
+  const effectiveProgress = getRunnerProgress(runner, progress);
+  const trackT = (effectiveProgress * LAPS) % 1;
+
+  // Trail
+  const trailSteps = 15;
+  for (let i = trailSteps; i >= 1; i--) {
+    const pastProgress = Math.max(0, effectiveProgress * LAPS - i * 0.006);
+    const pastT = (pastProgress) % 1;
+    const pastPos = getTrackPoint(pastT, runner.lane, cx, cy, rx, ry);
+    const alpha = (1 - i / trailSteps) * 0.5;
+    ctx.beginPath();
+    ctx.arc(pastPos.x, pastPos.y, 5 - i * 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = runner.color + Math.round(alpha * 255).toString(16).padStart(2, '0');
+    ctx.fill();
+  }
+
+  // Runner body
+  const pos = getTrackPoint(trackT, runner.lane, cx, cy, rx, ry);
+
+  // Glow
+  const gradient = ctx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, 18);
+  gradient.addColorStop(0, runner.color + '66');
+  gradient.addColorStop(1, runner.color + '00');
+  ctx.beginPath();
+  ctx.arc(pos.x, pos.y, 18, 0, Math.PI * 2);
+  ctx.fillStyle = gradient;
+  ctx.fill();
+
+  // Running figure (stick figure animation)
+  const angle = -Math.PI / 2 + trackT * 2 * Math.PI;
+  const facing = angle + Math.PI / 2; // tangent direction
+  const legCycle = Math.sin(time * 12 + runner.phase) * 0.6;
+
+  ctx.save();
+  ctx.translate(pos.x, pos.y);
+
+  // Body dot
+  ctx.beginPath();
+  ctx.arc(0, 0, 5, 0, Math.PI * 2);
+  ctx.fillStyle = runner.color;
+  ctx.fill();
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Legs
+  ctx.strokeStyle = runner.color;
+  ctx.lineWidth = 2;
+  const legLen = 7;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(
+    Math.cos(facing + 0.5 + legCycle) * legLen,
+    Math.sin(facing + 0.5 + legCycle) * legLen
+  );
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(
+    Math.cos(facing - 0.5 - legCycle) * legLen,
+    Math.sin(facing - 0.5 - legCycle) * legLen
+  );
+  ctx.stroke();
+
+  ctx.restore();
+
+  return { pos, effectiveProgress };
 }
 
-const innerCells = new Set();
-for (let i = 0; i < 500; i++) {
-  const p = getOvalPoint(cx, cy, rx - 2, ry - 1, i / 500);
-  innerCells.add(`${p.x},${p.y}`);
+function drawHUD(progress, simTime) {
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Title
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 28px Courier New';
+  ctx.textAlign = 'center';
+  ctx.fillText('THE  4 - MINUTE  MILE', w / 2, 40);
+
+  // Clock
+  ctx.font = 'bold 48px Courier New';
+  const clockColor = simTime >= 230 ? '#ff4444' : simTime >= 200 ? '#ffcc00' : '#00ff88';
+  ctx.fillStyle = clockColor;
+  ctx.fillText(formatTime(simTime), w / 2, 90);
+
+  // Lap indicator
+  const currentLap = Math.min(Math.floor(progress * LAPS) + 1, LAPS);
+  ctx.font = '18px Courier New';
+  ctx.fillStyle = '#aaa';
+  ctx.fillText(`LAP ${currentLap} / ${LAPS}`, w / 2, 115);
+
+  // Leaderboard
+  const board = runners.map(r => {
+    const ep = getRunnerProgress(r, progress);
+    return { name: r.name, color: r.color, progress: ep };
+  }).sort((a, b) => b.progress - a.progress);
+
+  const boardX = w - 200;
+  const boardY = 30;
+  ctx.fillStyle = 'rgba(0,0,0,0.7)';
+  ctx.fillRect(boardX - 10, boardY - 15, 200, board.length * 30 + 20);
+  ctx.strokeStyle = '#555';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(boardX - 10, boardY - 15, 200, board.length * 30 + 20);
+
+  ctx.font = 'bold 13px Courier New';
+  ctx.textAlign = 'left';
+  const medals = ['1st', '2nd', '3rd', '4th'];
+  board.forEach((r, i) => {
+    ctx.fillStyle = '#888';
+    ctx.fillText(medals[i], boardX, boardY + i * 30 + 10);
+    ctx.fillStyle = r.color;
+    ctx.fillText(r.name, boardX + 40, boardY + i * 30 + 10);
+    // Mini progress bar
+    const barW = 60;
+    ctx.fillStyle = '#333';
+    ctx.fillRect(boardX + 120, boardY + i * 30 + 2, barW, 10);
+    ctx.fillStyle = r.color;
+    ctx.fillRect(boardX + 120, boardY + i * 30 + 2, barW * r.progress, 10);
+  });
+
+  ctx.textAlign = 'center';
 }
-const outerCells = new Set();
-for (let i = 0; i < 500; i++) {
-  const p = getOvalPoint(cx, cy, rx + 2, ry + 1, i / 500);
-  outerCells.add(`${p.x},${p.y}`);
+
+function drawFinish() {
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, w, h);
+
+  // Flash effect
+  const flash = Math.sin(performance.now() * 0.005) * 0.3 + 0.7;
+
+  ctx.font = 'bold 42px Courier New';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = `rgba(0,255,136,${flash})`;
+  ctx.fillText('4:00.00', w / 2, h / 2 - 50);
+
+  ctx.font = 'bold 32px Courier New';
+  ctx.fillStyle = '#fff';
+  ctx.fillText('MILE  COMPLETE!', w / 2, h / 2);
+
+  ctx.font = '18px Courier New';
+  ctx.fillStyle = '#ffcc00';
+  ctx.fillText('"The barrier is not in the legs, but in the mind."', w / 2, h / 2 + 50);
+
+  // Results — compute from actual integrated progress
+  const results = runners.map(r => {
+    const ep = getRunnerProgress(r, 1);
+    const finalTime = 240 / ep;
+    return { name: r.name, color: r.color, time: finalTime };
+  }).sort((a, b) => a.time - b.time);
+
+  ctx.font = '16px Courier New';
+  results.forEach((r, i) => {
+    ctx.fillStyle = r.color;
+    const medal = i === 0 ? '  WINNER!' : '';
+    ctx.fillText(`${i + 1}.  ${r.name}  -  ${formatTime(r.time)}${medal}`, w / 2, h / 2 + 100 + i * 28);
+  });
 }
 
-// Start/finish line position
-const finishLine = getTrackPoint(0);
+// Particles for flair
+const particles = [];
+function spawnParticle(x, y, color) {
+  if (particles.length > 100) return;
+  particles.push({
+    x, y, color,
+    vx: (Math.random() - 0.5) * 3,
+    vy: (Math.random() - 0.5) * 3,
+    life: 1,
+    decay: 0.02 + Math.random() * 0.03
+  });
+}
 
-// Runner characters for different directions
-function getRunnerChar(t) {
-  // Determine direction based on position on track
-  const angle = -Math.PI / 2 + t * 2 * Math.PI;
-  const dx = -Math.sin(angle); // derivative of cos
-  const dy = Math.cos(angle);  // derivative of sin
-
-  if (Math.abs(dx) > Math.abs(dy)) {
-    return dx > 0 ? '>' : '<';
-  } else {
-    return dy > 0 ? 'v' : '^';
+function updateParticles() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= p.decay;
+    if (p.life <= 0) particles.splice(i, 1);
   }
 }
 
-function formatTime(simSeconds) {
-  const mins = Math.floor(simSeconds / 60);
-  const secs = simSeconds % 60;
-  return `${mins}:${secs < 10 ? '0' : ''}${secs.toFixed(2)}`;
+function drawParticles() {
+  particles.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2 * p.life, 0, Math.PI * 2);
+    ctx.fillStyle = p.color + Math.round(p.life * 200).toString(16).padStart(2, '0');
+    ctx.fill();
+  });
 }
 
-const screen = document.getElementById('screen');
-const startBtn = document.getElementById('start-btn');
+// Stars background
+const stars = [];
+for (let i = 0; i < 60; i++) {
+  stars.push({
+    x: Math.random(),
+    y: Math.random() * 0.3,
+    size: Math.random() * 2 + 0.5,
+    twinkle: Math.random() * Math.PI * 2,
+    speed: 1 + Math.random() * 3
+  });
+}
+
+function drawBackground(time) {
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Night sky gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#0a0a2e');
+  grad.addColorStop(0.4, '#1a1a3e');
+  grad.addColorStop(1, '#111');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Stars
+  stars.forEach(s => {
+    const alpha = Math.sin(time * s.speed + s.twinkle) * 0.3 + 0.7;
+    ctx.beginPath();
+    ctx.arc(s.x * w, s.y * h, s.size, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx.fill();
+  });
+}
+
 let running = false;
 let startTime = 0;
 let finished = false;
-let finishDisplayStart = 0;
+const startBtn = document.getElementById('start-btn');
 
-function render(progress, simTime, lap) {
-  // progress: 0..1 across all 4 laps
-  const trackProgress = (progress * LAPS) % 1;
-  const runnerPos = getTrackPoint(trackProgress);
-  const runnerChar = getRunnerChar(trackProgress);
+// Countdown state
+let countdown = -1;
+let countdownStart = 0;
 
-  // Trail: show last few positions
-  const trailLength = 4;
-  const trailPositions = [];
-  for (let i = 1; i <= trailLength; i++) {
-    const tp = Math.max(0, progress * LAPS - i * 0.008) % 1;
-    trailPositions.push(getTrackPoint(tp));
-  }
-
-  const grid = [];
-  for (let y = 0; y < H; y++) {
-    grid[y] = [];
-    for (let x = 0; x < W; x++) {
-      grid[y][x] = ' ';
-    }
-  }
-
-  // Draw outer lane marking
-  for (const key of outerCells) {
-    const [x, y] = key.split(',').map(Number);
-    if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = '·';
-  }
-
-  // Draw inner lane marking
-  for (const key of innerCells) {
-    const [x, y] = key.split(',').map(Number);
-    if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = '·';
-  }
-
-  // Draw track
-  for (const key of trackCells) {
-    const [x, y] = key.split(',').map(Number);
-    if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = '░';
-  }
-
-  // Draw start/finish line
-  for (let dy = -1; dy <= 1; dy++) {
-    const fx = finishLine.x, fy = finishLine.y + dy;
-    if (fy >= 0 && fy < H && fx >= 0 && fx < W) grid[fy][fx] = '│';
-  }
-
-  // Draw trail
-  const trailChars = ['·', '·', '.', '.'];
-  for (let i = 0; i < trailPositions.length; i++) {
-    const tp = trailPositions[i];
-    if (tp.x >= 0 && tp.x < W && tp.y >= 0 && tp.y < H) {
-      grid[tp.y][tp.x] = trailChars[i];
-    }
-  }
-
-  // Draw runner
-  if (runnerPos.x >= 0 && runnerPos.x < W && runnerPos.y >= 0 && runnerPos.y < H) {
-    grid[runnerPos.y][runnerPos.x] = runnerChar;
-  }
-
-  // Compose the screen
-  const currentLap = Math.min(Math.floor(progress * LAPS) + 1, LAPS);
-  const border = '═'.repeat(W);
-
-  let out = '';
-  out += `  ╔${border}╗\n`;
-
-  // Header area
-  const clock = `  ⏱  ${formatTime(simTime)}  `;
-  const lapStr = `  LAP ${currentLap}/${LAPS}  `;
-  const headerPad = W - clock.length - lapStr.length;
-  out += `  ║${clock}${' '.repeat(Math.max(0, headerPad))}${lapStr}║\n`;
-  out += `  ║${'─'.repeat(W)}║\n`;
-
-  for (let y = 0; y < H; y++) {
-    out += `  ║${grid[y].join('')}║\n`;
-  }
-
-  out += `  ║${'─'.repeat(W)}║\n`;
-
-  // Pace bar
-  const paceLabel = '  PACE: ';
-  const barWidth = W - paceLabel.length - 2;
-  const filled = Math.round(progress * barWidth);
-  const paceBar = '█'.repeat(filled) + '░'.repeat(barWidth - filled);
-  out += `  ║${paceLabel}${paceBar}  ║\n`;
-
-  out += `  ╚${border}╝\n`;
-
-  // Finish message
-  if (finished) {
-    out += '\n';
-    out += '     ★  4 - M I N U T E   M I L E   C O M P L E T E  ★\n';
-    out += '     ─────────────────────────────────────────────────\n';
-    out += '     "The barrier is not in the legs, but in the mind."\n';
-  }
-
-  screen.textContent = out;
+function drawCountdown(count) {
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.font = 'bold 100px Courier New';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = count === 0 ? '#00ff88' : '#ffcc00';
+  ctx.fillText(count === 0 ? 'GO!' : count.toString(), w / 2, h / 2 + 35);
 }
 
 function animate(timestamp) {
-  if (!running) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const time = timestamp / 1000;
 
-  const elapsed = timestamp - startTime;
-  const progress = Math.min(elapsed / DURATION, 1);
+  drawBackground(time);
 
-  // Simulate time: 0 to 240 seconds (4 minutes)
-  const simTime = progress * 240;
-  const lap = Math.floor(progress * LAPS);
+  const cx = w / 2;
+  const cy = h / 2 + 40;
+  const rx = Math.min(w * 0.32, 260);
+  const ry = Math.min(h * 0.25, 140);
 
-  render(progress, simTime, lap);
+  if (countdown >= 0) {
+    drawStadium(cx, cy, rx, ry);
+    const countElapsed = timestamp - countdownStart;
+    const countVal = 3 - Math.floor(countElapsed / 700);
+    if (countVal < 0) {
+      countdown = -1;
+      running = true;
+      startTime = timestamp;
+    } else {
+      drawCountdown(countVal);
+      // Draw runners at start
+      runners.forEach(r => {
+        drawRunner(cx, cy, rx, ry, r, 0, time);
+      });
+      requestAnimationFrame(animate);
+      return;
+    }
+  }
 
-  if (progress >= 1 && !finished) {
-    finished = true;
-    finishDisplayStart = timestamp;
-    render(1, 240, LAPS);
+  if (!running && !finished) {
+    drawStadium(cx, cy, rx, ry);
+    // Idle: draw runners at start
+    runners.forEach(r => {
+      drawRunner(cx, cy, rx, ry, r, 0, time);
+    });
+    drawHUD(0, 0);
+    requestAnimationFrame(animate);
     return;
   }
 
-  if (!finished) {
-    requestAnimationFrame(animate);
+  const elapsed = timestamp - startTime;
+  const progress = Math.min(elapsed / DURATION, 1);
+  const simTime = progress * 240;
+
+  drawStadium(cx, cy, rx, ry);
+
+  // Draw all runners
+  runners.forEach(r => {
+    const result = drawRunner(cx, cy, rx, ry, r, progress, time);
+    // Spawn particles for the winner
+    if (r.name === 'JEFF' && Math.random() < 0.3) {
+      spawnParticle(result.pos.x, result.pos.y, r.color);
+    }
+  });
+
+  updateParticles();
+  drawParticles();
+
+  drawHUD(progress, simTime);
+
+  if (progress >= 1 && !finished) {
+    finished = true;
+    // Burst of particles
+    const leadPos = getTrackPoint(0, 0, cx, cy, rx, ry);
+    for (let i = 0; i < 50; i++) {
+      spawnParticle(leadPos.x + (Math.random() - 0.5) * 40, leadPos.y + (Math.random() - 0.5) * 40, '#00ff88');
+      spawnParticle(leadPos.x + (Math.random() - 0.5) * 40, leadPos.y + (Math.random() - 0.5) * 40, '#ffcc00');
+    }
   }
+
+  if (finished) {
+    updateParticles();
+    drawParticles();
+    drawFinish();
+  }
+
+  requestAnimationFrame(animate);
 }
 
-// Initial render
-render(0, 0, 0);
+requestAnimationFrame(animate);
 
 startBtn.addEventListener('click', () => {
   startBtn.style.display = 'none';
-  running = true;
+  countdown = 3;
+  countdownStart = performance.now();
   finished = false;
-  startTime = performance.now();
-  requestAnimationFrame(animate);
 });
 </script>
 </body>
