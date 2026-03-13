@@ -264,53 +264,77 @@ function drawHUD(progress, simTime) {
   const w = canvas.width;
   const h = canvas.height;
 
+  const mobile = w < 600;
+
   // Title
   ctx.fillStyle = '#fff';
-  ctx.font = 'bold 28px Courier New';
+  ctx.font = `bold ${mobile ? 18 : 28}px Courier New`;
   ctx.textAlign = 'center';
-  ctx.fillText('THE  4 - MINUTE  MILE', w / 2, 40);
+  ctx.fillText('THE  4 - MINUTE  MILE', w / 2, mobile ? 28 : 40);
 
   // Clock
-  ctx.font = 'bold 48px Courier New';
+  ctx.font = `bold ${mobile ? 32 : 48}px Courier New`;
   const clockColor = simTime >= 230 ? '#ff4444' : simTime >= 200 ? '#ffcc00' : '#00ff88';
   ctx.fillStyle = clockColor;
-  ctx.fillText(formatTime(simTime), w / 2, 90);
+  ctx.fillText(formatTime(simTime), w / 2, mobile ? 65 : 90);
 
   // Lap indicator
   const currentLap = Math.min(Math.floor(progress * LAPS) + 1, LAPS);
-  ctx.font = '18px Courier New';
+  ctx.font = `${mobile ? 14 : 18}px Courier New`;
   ctx.fillStyle = '#aaa';
-  ctx.fillText(`LAP ${currentLap} / ${LAPS}`, w / 2, 115);
+  ctx.fillText(`LAP ${currentLap} / ${LAPS}`, w / 2, mobile ? 85 : 115);
 
-  // Leaderboard
+  // Leaderboard — below the track on mobile, top-right on desktop
   const board = runners.map(r => {
     const ep = getRunnerProgress(r, progress);
     return { name: r.name, color: r.color, progress: ep };
   }).sort((a, b) => b.progress - a.progress);
 
-  const boardX = w - 200;
-  const boardY = 30;
-  ctx.fillStyle = 'rgba(0,0,0,0.7)';
-  ctx.fillRect(boardX - 10, boardY - 15, 200, board.length * 30 + 20);
-  ctx.strokeStyle = '#555';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(boardX - 10, boardY - 15, 200, board.length * 30 + 20);
+  if (mobile) {
+    // Horizontal leaderboard below the track
+    const boardY = h - 60;
+    const colW = w / 4;
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(0, boardY - 10, w, 60);
+    ctx.font = 'bold 11px Courier New';
+    board.forEach((r, i) => {
+      const cx = colW * i + colW / 2;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#888';
+      ctx.fillText(['1st','2nd','3rd','4th'][i], cx, boardY + 8);
+      ctx.fillStyle = r.color;
+      ctx.fillText(r.name, cx, boardY + 24);
+      // Mini bar
+      const barW = colW - 16;
+      ctx.fillStyle = '#333';
+      ctx.fillRect(cx - barW / 2, boardY + 30, barW, 6);
+      ctx.fillStyle = r.color;
+      ctx.fillRect(cx - barW / 2, boardY + 30, barW * r.progress, 6);
+    });
+  } else {
+    const boardX = w - 200;
+    const boardY = 30;
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(boardX - 10, boardY - 15, 200, board.length * 30 + 20);
+    ctx.strokeStyle = '#555';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boardX - 10, boardY - 15, 200, board.length * 30 + 20);
 
-  ctx.font = 'bold 13px Courier New';
-  ctx.textAlign = 'left';
-  const medals = ['1st', '2nd', '3rd', '4th'];
-  board.forEach((r, i) => {
-    ctx.fillStyle = '#888';
-    ctx.fillText(medals[i], boardX, boardY + i * 30 + 10);
-    ctx.fillStyle = r.color;
-    ctx.fillText(r.name, boardX + 40, boardY + i * 30 + 10);
-    // Mini progress bar
-    const barW = 60;
-    ctx.fillStyle = '#333';
-    ctx.fillRect(boardX + 120, boardY + i * 30 + 2, barW, 10);
-    ctx.fillStyle = r.color;
-    ctx.fillRect(boardX + 120, boardY + i * 30 + 2, barW * r.progress, 10);
-  });
+    ctx.font = 'bold 13px Courier New';
+    ctx.textAlign = 'left';
+    const medals = ['1st', '2nd', '3rd', '4th'];
+    board.forEach((r, i) => {
+      ctx.fillStyle = '#888';
+      ctx.fillText(medals[i], boardX, boardY + i * 30 + 10);
+      ctx.fillStyle = r.color;
+      ctx.fillText(r.name, boardX + 40, boardY + i * 30 + 10);
+      const barW = 60;
+      ctx.fillStyle = '#333';
+      ctx.fillRect(boardX + 120, boardY + i * 30 + 2, barW, 10);
+      ctx.fillStyle = r.color;
+      ctx.fillRect(boardX + 120, boardY + i * 30 + 2, barW * r.progress, 10);
+    });
+  }
 
   ctx.textAlign = 'center';
 }
@@ -322,34 +346,40 @@ function drawFinish() {
   ctx.fillStyle = 'rgba(0,0,0,0.6)';
   ctx.fillRect(0, 0, w, h);
 
-  // Flash effect
+  const mobile = w < 600;
   const flash = Math.sin(performance.now() * 0.005) * 0.3 + 0.7;
 
-  ctx.font = 'bold 42px Courier New';
+  ctx.font = `bold ${mobile ? 28 : 42}px Courier New`;
   ctx.textAlign = 'center';
   ctx.fillStyle = `rgba(0,255,136,${flash})`;
-  ctx.fillText('4:00.00', w / 2, h / 2 - 50);
+  ctx.fillText('4:00.00', w / 2, h / 2 - (mobile ? 40 : 50));
 
-  ctx.font = 'bold 32px Courier New';
+  ctx.font = `bold ${mobile ? 22 : 32}px Courier New`;
   ctx.fillStyle = '#fff';
-  ctx.fillText('MILE  COMPLETE!', w / 2, h / 2);
+  ctx.fillText('MILE  COMPLETE!', w / 2, h / 2 - (mobile ? 8 : 0));
 
-  ctx.font = '18px Courier New';
+  ctx.font = `${mobile ? 13 : 18}px Courier New`;
   ctx.fillStyle = '#ffcc00';
-  ctx.fillText('"The barrier is not in the legs, but in the mind."', w / 2, h / 2 + 50);
+  if (mobile) {
+    ctx.fillText('"The barrier is not in', w / 2, h / 2 + 30);
+    ctx.fillText('the legs, but in the mind."', w / 2, h / 2 + 48);
+  } else {
+    ctx.fillText('"The barrier is not in the legs, but in the mind."', w / 2, h / 2 + 50);
+  }
 
-  // Results — compute from actual integrated progress
+  // Results
   const results = runners.map(r => {
     const ep = getRunnerProgress(r, 1);
     const finalTime = 240 / ep;
     return { name: r.name, color: r.color, time: finalTime };
   }).sort((a, b) => a.time - b.time);
 
-  ctx.font = '16px Courier New';
+  const resultsY = h / 2 + (mobile ? 75 : 100);
+  ctx.font = `${mobile ? 13 : 16}px Courier New`;
   results.forEach((r, i) => {
     ctx.fillStyle = r.color;
     const medal = i === 0 ? '  WINNER!' : '';
-    ctx.fillText(`${i + 1}.  ${r.name}  -  ${formatTime(r.time)}${medal}`, w / 2, h / 2 + 100 + i * 28);
+    ctx.fillText(`${i + 1}.  ${r.name}  -  ${formatTime(r.time)}${medal}`, w / 2, resultsY + i * (mobile ? 22 : 28));
   });
 }
 
